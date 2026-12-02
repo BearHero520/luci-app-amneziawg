@@ -65,9 +65,8 @@ jobs:
               cp -r /src /tmp/build && cd /tmp/build/src
               make -j2 LDFLAGS="-static"
               # 源码里的产物叫 wg，install 时才改名为 awg
-              cp wg /w/root/usr/bin/awg
+              install -m 0755 wg /w/root/usr/bin/awg
             '
-          chmod +x "$GITHUB_WORKSPACE/root/usr/bin/awg"
           file "$GITHUB_WORKSPACE/root/usr/bin/awg" || true
 
       - name: Pack ipk
