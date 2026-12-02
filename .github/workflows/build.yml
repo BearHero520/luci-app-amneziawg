@@ -1,0 +1,91 @@
+name: build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号（默认 1.0.0）
+        default: '1.0.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            goarch: amd64
+            goarm: ''
+            platform: linux/amd64
+            qemu: false
+          - arch: aarch64_cortex-a53
+            goarch: arm64
+            goarm: ''
+            platform: linux/arm64
+            qemu: true
+          - arch: arm_cortex-a7
+            goarch: arm
+            goarm: '7'
+            platform: linux/arm/v7
+            qemu: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.qemu
+
+      - name: Build amneziawg-go (pure Go, no cgo)
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/amnezia-vpn/amneziawg-go /tmp/awg-go
+          cd /tmp/awg-go
+          CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/root/usr/bin/amneziawg-go" .
+          chmod +x "$GITHUB_WORKSPACE/root/usr/bin/amneziawg-go"
+          file "$GITHUB_WORKSPACE/root/usr/bin/amneziawg-go" || true
+
+      - name: Build awg (amneziawg-tools, static musl)
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/amnezia-vpn/amneziawg-tools /tmp/awg-tools
+          docker run --rm --platform ${{ matrix.platform }} \
+            -v "$GITHUB_WORKSPACE":/w -v /tmp/awg-tools:/src:ro -w /w alpine:3.19 sh -c '
+              set -e
+              apk add --no-cache build-base linux-headers >/dev/null
+              cp -r /src /tmp/build && cd /tmp/build/src
+              make -j2 LDFLAGS="-static"
+              cp awg /w/root/usr/bin/awg
+            '
+          chmod +x "$GITHUB_WORKSPACE/root/usr/bin/awg"
+          file "$GITHUB_WORKSPACE/root/usr/bin/awg" || true
+
+      - name: Pack ipk
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.event.inputs.version || '1.0.0' }}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then VERSION="${GITHUB_REF_NAME#v}"; fi
+          sh build/make-ipk.sh "$VERSION" "${{ matrix.arch }}"
+          ls -l dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipk-${{ matrix.arch }}
+          path: dist/*.ipk
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.ipk
+          generate_release_notes: true

@@ -1,5 +1,8 @@
 # luci-app-amneziawg
 
+[![build](https://github.com/BearHero520/luci-app-amneziawg/actions/workflows/build.yml/badge.svg)](https://github.com/BearHero520/luci-app-amneziawg/actions/workflows/build.yml)
+[English](README.en.md) · [与 OpenClash 共存](docs/openclash.md)
+
 > OpenWrt 上的 **AmneziaWG 服务端**（用户态 `amneziawg-go`）+ **LuCI 图形界面**，一条命令安装。
 
 AmneziaWG 是 WireGuard 的抗 DPI 分支（加扰、伪包头），常用于在深度包检测环境下建立隧道。
