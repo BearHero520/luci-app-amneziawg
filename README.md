@@ -33,6 +33,8 @@ opkg install /tmp/luci-app-amneziawg_1.0.0-1_x86_64.ipk
 
 > 如果目标机已经有同名文件（例如手工装过），加 `--force-overwrite`。
 
+> 备用下载（网络限制导致 Release 附件不可用时）：[`packages/luci-app-amneziawg_1.0.0-1_x86_64.ipk`](packages/luci-app-amneziawg_1.0.0-1_x86_64.ipk)
+
 安装完打开 LuCI：**服务 → AmneziaWG**。
 
 ### 方式二：源码安装（无 opkg / 自定义）
