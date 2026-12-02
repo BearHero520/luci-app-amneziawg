@@ -1,0 +1,25 @@
+{
+	"luci-app-amneziawg": {
+		"description": "Grant access to AmneziaWG management",
+		"read": {
+			"ubus": { "file": [ "exec" ] },
+			"file": {
+				"/usr/sbin/awg-manage status": [ "exec" ],
+				"/usr/sbin/awg-manage peers": [ "exec" ],
+				"/usr/sbin/awg-manage conf *": [ "exec" ],
+				"/usr/sbin/awg-manage qr *": [ "exec" ]
+			},
+			"uci": [ "amneziawg" ]
+		},
+		"write": {
+			"file": {
+				"/usr/sbin/awg-manage add *": [ "exec" ],
+				"/usr/sbin/awg-manage del *": [ "exec" ],
+				"/usr/sbin/awg-manage toggle *": [ "exec" ],
+				"/usr/sbin/awg-manage restart": [ "exec" ],
+				"/usr/sbin/awg-manage start": [ "exec" ],
+				"/usr/sbin/awg-manage stop": [ "exec" ]
+			}
+		}
+	}
+}

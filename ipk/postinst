@@ -1,0 +1,44 @@
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+mkdir -p /etc/amneziawg
+chmod 700 /etc/amneziawg
+if [ ! -s /etc/config/amneziawg ]; then
+	cat > /etc/config/amneziawg <<'CFG'
+config server 'server'
+	option enabled '1'
+	option port '51820'
+	option address '10.66.66.1'
+	option cidr '24'
+	option mtu '1380'
+	option endpoint_host 'nasbear.cn'
+	option jc '4'
+	option jmin '50'
+	option jmax '1000'
+	option s1 '86'
+	option s2 '574'
+	option h1 '1234567'
+	option h2 '2345678'
+	option h3 '3456789'
+	option h4 '4567890'
+CFG
+	chmod 600 /etc/config/amneziawg
+fi
+if [ ! -s /etc/amneziawg/srv.key ]; then
+	/usr/bin/awg genkey > /etc/amneziawg/srv.key
+	chmod 600 /etc/amneziawg/srv.key
+fi
+if [ ! -s /etc/amneziawg/srv.pub ]; then
+	/usr/bin/awg pubkey < /etc/amneziawg/srv.key > /etc/amneziawg/srv.pub
+fi
+if ! uci show firewall 2>/dev/null | grep -q "Allow-AmneziaWG"; then
+	uci add firewall rule >/dev/null
+	uci set firewall.@rule[-1].name='Allow-AmneziaWG'
+	uci set firewall.@rule[-1].src='wan'
+	uci set firewall.@rule[-1].proto='udp'
+	uci set firewall.@rule[-1].dest_port='51820'
+	uci set firewall.@rule[-1].target='ACCEPT'
+	uci commit firewall
+fi
+/etc/init.d/amneziawg enable >/dev/null 2>&1
+/etc/init.d/amneziawg start >/dev/null 2>&1
+exit 0

@@ -1,0 +1,11 @@
+Package: luci-app-amneziawg
+Version: 1.0.0-1
+Depends: libc, kmod-tun, nftables, luci-base, rpcd-mod-file
+Source: local
+Section: luci
+Priority: optional
+Maintainer: local
+Architecture: x86_64
+Installed-Size: 3800
+Description: AmneziaWG (userspace amneziawg-go) server with LuCI UI for OpenWrt.
+ Includes daemon, awg tool, init script, LuCI page, firewall hooks and postinst.

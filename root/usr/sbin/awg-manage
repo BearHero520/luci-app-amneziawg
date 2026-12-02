@@ -1,0 +1,247 @@
+#!/bin/sh
+# AmneziaWG 管理后端（供 LuCI 调用）
+CONF=/etc/amneziawg
+SRVKEY=$CONF/srv.key
+IF=awg0
+AWG=/usr/bin/awg
+
+. /lib/functions.sh
+
+cfg() { uci -q get "amneziawg.server.$1"; }
+val() { local v; v=$(cfg "$1"); [ -z "$v" ] && v="$2"; echo "$v"; }
+
+pubof() { echo "$1" | $AWG pubkey 2>/dev/null; }
+
+_peer_block() {
+	local s="$1" en ip priv psk pub
+	config_get_bool en "$s" enabled 1
+	[ "$en" = "1" ] || return 0
+	config_get ip "$s" ip
+	config_get priv "$s" private_key
+	config_get psk "$s" psk
+	[ -z "$priv" ] && return 0
+	pub=$(pubof "$priv")
+	echo ""
+	echo "[Peer]"
+	echo "PublicKey = $pub"
+	[ -n "$psk" ] && echo "PresharedKey = $psk"
+	echo "AllowedIPs = $ip/32"
+	return 0
+}
+
+gen_setconf() {
+	config_load amneziawg
+	{
+		echo "[Interface]"
+		echo "PrivateKey = $(cat $SRVKEY)"
+		echo "ListenPort = $(val port 51820)"
+		echo "Jc = $(val jc 4)"
+		echo "Jmin = $(val jmin 50)"
+		echo "Jmax = $(val jmax 1000)"
+		echo "S1 = $(val s1 86)"
+		echo "S2 = $(val s2 574)"
+		echo "H1 = $(val h1 1234567)"
+		echo "H2 = $(val h2 2345678)"
+		echo "H3 = $(val h3 3456789)"
+		echo "H4 = $(val h4 4567890)"
+		config_foreach _peer_block peer
+	} > "$CONF/awg0.setconf.new"
+	mv "$CONF/awg0.setconf.new" "$CONF/awg0.setconf"
+	chmod 600 "$CONF/awg0.setconf"
+}
+
+apply() {
+	gen_setconf
+	if ip link show "$IF" >/dev/null 2>&1; then
+		$AWG setconf "$IF" "$CONF/awg0.setconf" 2>/dev/null
+		ip link set mtu "$(val mtu 1380)" dev "$IF" 2>/dev/null
+		ip addr add "$(val address 10.66.66.1)/$(val cidr 24)" dev "$IF" 2>/dev/null
+	else
+		/etc/init.d/amneziawg restart >/dev/null 2>&1
+	fi
+}
+
+cmd_status() {
+	local st=down addr="" mtu="" port="" pub="" n=0 k p
+	if ip link show "$IF" >/dev/null 2>&1; then
+		$AWG show "$IF" >/dev/null 2>&1 && st=up
+		addr=$(ip -4 -o addr show "$IF" 2>/dev/null | awk '{print $4}')
+		mtu=$(cat /sys/class/net/$IF/mtu 2>/dev/null)
+	fi
+	port=$($AWG show "$IF" 2>/dev/null | awk '/listening port/{print $3}')
+	[ -z "$port" ] && port=$(val port 51820)
+	pub=$($AWG show "$IF" 2>/dev/null | awk '/public key/{print $3; exit}')
+	n=$(uci -q show amneziawg | grep -c "=peer")
+	echo "state=$st"
+	echo "addr=$addr"
+	echo "mtu=$mtu"
+	echo "port=$port"
+	echo "pubkey=$pub"
+	echo "peers=$n"
+	for k in jc jmin jmax s1 s2 h1 h2 h3 h4; do
+		echo "$k=$(val "$k" "")"
+	done
+}
+
+_peer_line() {
+	local s="$1" name ip priv pub en hs rx tx line nm rt
+	config_get_bool en "$s" enabled 1
+	config_get name "$s" name; [ -z "$name" ] && name="$s"
+	config_get ip "$s" ip
+	config_get priv "$s" private_key
+	pub=$(pubof "$priv")
+	line=$(awk -F'\t' -v p="$pub" '$1==p{print $5"\t"$6"\t"$7; exit}' /tmp/.awg_dump.$$ 2>/dev/null)
+	hs=$(echo "$line" | cut -f1); rx=$(echo "$line" | cut -f2); tx=$(echo "$line" | cut -f3)
+	[ -z "$hs" ] && hs=0
+	[ -z "$rx" ] && rx=0
+	[ -z "$tx" ] && tx=0
+	nm=$(printf '%s' "$name" | sed 's/|/ /g')
+	rt=$(peer_route "$s")
+	echo "$s|$nm|$ip|$hs|$rx|$tx|$en|$rt"
+	return 0
+}
+
+cmd_peers() {
+	$AWG show "$IF" dump 2>/dev/null > /tmp/.awg_dump.$$
+	config_load amneziawg
+	config_foreach _peer_line peer
+	rm -f /tmp/.awg_dump.$$
+}
+
+peer_route() {
+	local r
+	r=$(uci -q get "amneziawg.$1.route")
+	[ -z "$r" ] && r=full
+	echo "$r"
+}
+
+sanitize() { printf '%s' "$1" | tr -cd 'A-Za-z0-9_-' | cut -c1-24; }
+
+cmd_add() {
+	local name priv psk ip base prefix used next rmode
+	rmode="$2"
+	case "$rmode" in full|split) ;; *) rmode=full ;; esac
+	name=$(sanitize "$1")
+	[ -z "$name" ] && { echo "err:名称只能是字母数字"; return 1; }
+	uci -q get "amneziawg.$name" >/dev/null 2>&1 && { echo "err:同名设备已存在"; return 1; }
+	base=$(val address 10.66.66.1)
+	prefix=$(echo "$base" | awk -F. '{print $1"."$2"."$3}')
+	used=$(uci -q show amneziawg | sed -n "s/.*\.ip='\(.*\)'/\1/p" | tr '\n' ' ')
+	next=2
+	while echo " $used " | grep -q " $prefix.$next "; do next=$((next+1)); done
+	[ $next -gt 254 ] && { echo "err:地址池已满"; return 1; }
+	ip="$prefix.$next"
+	priv=$($AWG genkey); psk=$($AWG genpsk)
+	uci set "amneziawg.$name=peer"
+	uci set "amneziawg.$name.name=$name"
+	uci set "amneziawg.$name.ip=$ip"
+	uci set "amneziawg.$name.private_key=$priv"
+	uci set "amneziawg.$name.psk=$psk"
+	uci set "amneziawg.$name.route=$rmode"
+	uci set "amneziawg.$name.enabled=1"
+	uci commit amneziawg
+	apply
+	echo "ok:$name 已添加 ($ip)"
+}
+
+cmd_route() {
+	local name mode
+	name=$(sanitize "$1")
+	mode="$2"
+	case "$mode" in full|split) ;; *) echo "err:模式必须是 full 或 split"; return 1 ;; esac
+	uci -q get "amneziawg.$name" >/dev/null 2>&1 || { echo "err:找不到设备"; return 1; }
+	uci set "amneziawg.$name.route=$mode"
+	uci commit amneziawg
+	if [ "$mode" = "full" ]; then echo "ok:已切换为「全局」"; else echo "ok:已切换为「分流」"; fi
+}
+
+cmd_del() {
+	local name
+	name=$(sanitize "$1")
+	uci -q get "amneziawg.$name" >/dev/null 2>&1 || { echo "err:找不到设备"; return 1; }
+	uci delete "amneziawg.$name"
+	uci commit amneziawg
+	apply
+	echo "ok:已删除 $name"
+}
+
+cmd_toggle() {
+	local name en
+	name=$(sanitize "$1")
+	uci -q get "amneziawg.$name" >/dev/null 2>&1 || { echo "err:找不到设备"; return 1; }
+	en=$(uci -q get "amneziawg.$name.enabled")
+	[ -z "$en" ] && en=1
+	if [ "$en" = "1" ]; then
+		uci set "amneziawg.$name.enabled=0"
+		uci commit amneziawg; apply; echo "ok:已停用 $name"
+	else
+		uci set "amneziawg.$name.enabled=1"
+		uci commit amneziawg; apply; echo "ok:已启用 $name"
+	fi
+}
+
+cmd_conf() {
+	local name mode ip priv psk pub endpoint net allowed
+	mode="$2"
+	name=$(sanitize "$1")
+	[ -z "$mode" ] && mode=$(peer_route "$name")
+	ip=$(uci -q get "amneziawg.$name.ip")
+	priv=$(uci -q get "amneziawg.$name.private_key")
+	psk=$(uci -q get "amneziawg.$name.psk")
+	[ -z "$ip" ] && { echo "err:找不到设备"; return 1; }
+	pub=$(cat "$CONF/srv.pub")
+	endpoint=$(uci -q get amneziawg.server.endpoint_host)
+	[ -z "$endpoint" ] && endpoint=nasbear.cn
+	net=$(val address 10.66.66.1 | awk -F. '{print $1"."$2"."$3}')
+	if [ "$mode" = "full" ]; then
+		allowed="0.0.0.0/0"
+	else
+		allowed="192.168.50.0/24, $net.0/24"
+	fi
+	cat <<EOF
+[Interface]
+PrivateKey = $priv
+Address = $ip/32
+DNS = 192.168.50.1
+MTU = $(val mtu 1380)
+Jc = $(val jc 4)
+Jmin = $(val jmin 50)
+Jmax = $(val jmax 1000)
+S1 = $(val s1 86)
+S2 = $(val s2 574)
+H1 = $(val h1 1234567)
+H2 = $(val h2 2345678)
+H3 = $(val h3 3456789)
+H4 = $(val h4 4567890)
+
+[Peer]
+PublicKey = $pub
+PresharedKey = $psk
+Endpoint = $endpoint:$(val port 51820)
+AllowedIPs = $allowed
+PersistentKeepalive = 25
+EOF
+}
+
+cmd_qr() {
+	cmd_conf "$1" "$2" > /tmp/.awg_qr.txt
+	qrencode -t SVG -s 5 -m 2 -o /tmp/.awg_qr.svg < /tmp/.awg_qr.txt 2>/dev/null
+	base64 -w0 /tmp/.awg_qr.svg
+	rm -f /tmp/.awg_qr.txt /tmp/.awg_qr.svg
+}
+
+case "$1" in
+	status)  cmd_status ;;
+	peers)   cmd_peers ;;
+	add)     cmd_add "$2" "$3" ;;
+	del)     cmd_del "$2" ;;
+	toggle)  cmd_toggle "$2" ;;
+	conf)    cmd_conf "$2" "$3" ;;
+	qr)      cmd_qr "$2" "$3" ;;
+	route)   cmd_route "$2" "$3" ;;
+	apply)   apply; echo "ok:已应用" ;;
+	restart) /etc/init.d/amneziawg restart >/dev/null 2>&1; echo "ok:服务已重启" ;;
+	start)   /etc/init.d/amneziawg start >/dev/null 2>&1; echo "ok:服务已启动" ;;
+	stop)    /etc/init.d/amneziawg stop >/dev/null 2>&1; echo "ok:服务已停止" ;;
+	*) echo "usage: awg-manage {status|peers|add|del|toggle|conf|qr|apply|start|stop|restart}" ;;
+esac
