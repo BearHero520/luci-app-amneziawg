@@ -1,4 +1,5 @@
-dist/
-*.ipk
+﻿dist/
 *.tar.gz
 __pycache__/
+*.ipk
+!packages/*.ipk
