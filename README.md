@@ -26,7 +26,15 @@ AmneziaWG 是 WireGuard 的抗 DPI 分支（加扰、伪包头），常用于在
 
 ### 方式一：ipk（推荐）
 
-下载 Releases 里的 `luci-app-amneziawg_<ver>_<arch>.ipk`：
+去 [Releases](https://github.com/BearHero520/luci-app-amneziawg/releases/latest) 下载对应架构的包（CI 自动构建）：
+
+| 架构 | 适用设备 | 文件名 |
+|---|---|---|
+| `x86_64` | 常见软路由（N5105、J4125…） | `…_x86_64.ipk` |
+| `aarch64_cortex-a53` | ARM64 软路由（R4S、N1、树莓派…） | `…_aarch64_cortex-a53.ipk` |
+| `arm_cortex-a7` | 32 位 ARM（部分老设备） | `…_arm_cortex-a7.ipk` |
+
+安装：
 
 ```sh
 opkg install /tmp/luci-app-amneziawg_1.0.0-1_x86_64.ipk
